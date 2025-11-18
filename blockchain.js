@@ -1,99 +1,145 @@
-// blockchain.js
-const crypto = require("crypto");
-const fs = require("fs");
-const path = require("path");
+// File: blockchain.js
+const crypto = require('crypto');
+const fs = require('fs');
+const CHAIN_FILE = 'chain.json';
 
 class Block {
-  constructor(index, timestamp, data, previousHash = "") {
+  constructor(index, data, previousHash) {
     this.index = index;
-    this.timestamp = timestamp;
-    this.data = data; // arbitrary object (tender, bid, submission, etc.)
+    this.timestamp = Date.now();
+    this.data = data;
     this.previousHash = previousHash;
-    this.nonce = 0;
     this.hash = this.calculateHash();
   }
 
+  /**
+   * Calculates the hash (fingerprint) of the block's contents.
+   * Sorting the data keys ensures a consistent hash.
+   */
   calculateHash() {
-    const blockString = `${this.index}${this.timestamp}${JSON.stringify(this.data)}${this.previousHash}${this.nonce}`;
-    return crypto.createHash("sha256").update(blockString).digest("hex");
+    // We must sort the keys to ensure consistent hashes
+    const dataString = JSON.stringify(this.data, Object.keys(this.data).sort());
+    
+    const blockString =
+      this.index.toString() +
+      this.timestamp.toString() +
+      dataString +
+      this.previousHash;
+      
+    return crypto.createHash('sha256').update(blockString).digest('hex');
   }
 }
 
 class Blockchain {
-  constructor(filePath = path.join(__dirname, "data.json")) {
-    this.filePath = filePath;
-    this.chain = this._loadFromFile() || [this._createGenesisBlock()];
+  constructor() {
+    this.chain = [this.createGenesisBlock()];
+    this.loadFromFile(); // Load saved chain on start
   }
 
-  _createGenesisBlock() {
-    return new Block(0, Date.now(), { type: "genesis", message: "Genesis Block" }, "0");
-  }
-
-  _rebuildChain(rawChain) {
-    // Convert plain objects (from JSON) back into Block instances
-    return rawChain.map(blockObj => {
-      const blk = new Block(blockObj.index, blockObj.timestamp, blockObj.data, blockObj.previousHash);
-      blk.nonce = blockObj.nonce || 0;
-      // Keep stored hash to preserve chain (calculateHash used for validation)
-      blk.hash = blockObj.hash;
-      return blk;
-    });
-  }
-
-  _loadFromFile() {
-    if (fs.existsSync(this.filePath)) {
-      try {
-        const raw = fs.readFileSync(this.filePath, "utf-8");
-        const parsed = JSON.parse(raw);
-        return this._rebuildChain(parsed);
-      } catch (err) {
-        console.error("Failed to load blockchain from file:", err);
-        return null;
-      }
-    }
-    return null;
-  }
-
-  _saveToFile() {
-    try {
-      fs.writeFileSync(this.filePath, JSON.stringify(this.chain, null, 2));
-    } catch (err) {
-      console.error("Failed to save blockchain to file:", err);
-    }
+  createGenesisBlock() {
+    return new Block(0, { type: "Genesis Block", info: "Chain Initialized" }, "0");
   }
 
   getLatestBlock() {
     return this.chain[this.chain.length - 1];
   }
 
+  /**
+   * Adds a new block (event) to the chain and saves to file.
+   */
   addBlock(data) {
-    const prev = this.getLatestBlock();
-    const newBlock = new Block(this.chain.length, Date.now(), data, prev.hash);
-    // optional: could add PoW here by incrementing nonce until hash meets difficulty
-    newBlock.hash = newBlock.calculateHash();
+    const latestBlock = this.getLatestBlock();
+    const newBlock = new Block(
+      latestBlock.index + 1,
+      data,
+      latestBlock.hash
+    );
     this.chain.push(newBlock);
-    this._saveToFile();
-    return newBlock;
+    this._saveToFile(); // Save every time a block is added
   }
 
-  isValid() {
+  /**
+   * This is the ANTI-CORRUPTION check.
+   * It loops through the whole chain to see if any data has been changed.
+   */
+  isChainValid() {
     for (let i = 1; i < this.chain.length; i++) {
-      const current = this.chain[i];
-      const previous = this.chain[i - 1];
+      const currentBlock = this.chain[i];
+      const previousBlock = this.chain[i - 1];
 
-      if (current.hash !== current.calculateHash()) {
-        return { valid: false, reason: `Hash mismatch at index ${i}` };
+      // 1. Check if the block's stored hash is still correct
+      // If this fails, it means 'data' was tampered with!
+      if (currentBlock.hash !== currentBlock.calculateHash()) {
+        console.error(`Data tampered in Block #${currentBlock.index}!`);
+        return false;
       }
-      if (current.previousHash !== previous.hash) {
-        return { valid: false, reason: `Previous hash mismatch at index ${i}` };
+
+      // 2. Check if the block points to the correct previous block
+      // If this fails, the chain's link is broken.
+      if (currentBlock.previousHash !== previousBlock.hash) {
+        console.error(`Chain link broken at Block #${currentBlock.index}!`);
+        return false;
       }
     }
-    return { valid: true };
+    return true; // Chain is valid
   }
 
-  // Utility: find tender block and return the block instance
+  // --- HELPER FUNCTIONS ---
+
+  /**
+   * Finds the *original* tender creation block.
+   */
   findTenderBlock(tenderId) {
-    return this.chain.find(b => b.data && b.data.type === "tender" && b.data.id === tenderId);
+    // Loop backwards, it's faster
+    for (let i = this.chain.length - 1; i >= 0; i--) {
+        const block = this.chain[i];
+        if (block.data && block.data.type === 'tender' && block.data.id === tenderId) {
+            return block;
+        }
+    }
+    return null;
+  }
+
+  /**
+   * Saves the entire chain to a JSON file.
+   */
+  _saveToFile() {
+    try {
+      fs.writeFileSync(CHAIN_FILE, JSON.stringify(this.chain, null, 2));
+    } catch (err) {
+      console.error('Failed to save chain to file:', err);
+    }
+  }
+
+  /**
+   * Loads the chain from a JSON file on startup.
+   */
+  loadFromFile() {
+    try {
+      if (fs.existsSync(CHAIN_FILE)) {
+        const data = fs.readFileSync(CHAIN_FILE);
+        const savedChain = JSON.parse(data);
+        
+        // We must re-create instances of Block to get the methods back
+        this.chain = savedChain.map(b => {
+            const block = new Block(b.index, b.data, b.previousHash);
+            block.timestamp = b.timestamp;
+            block.hash = b.hash;
+            return block;
+        });
+
+        // After loading, always check integrity
+        if (this.isChainValid()) {
+            console.log(`Chain loaded from ${CHAIN_FILE} and is valid.`);
+        } else {
+            console.error(`Loaded chain from ${CHAIN_FILE} is INVALID. Check for tampering.`);
+            // Handle this error (e.g., reset chain)
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load chain from file:', err);
+      this.chain = [this.createGenesisBlock()];
+    }
   }
 }
 

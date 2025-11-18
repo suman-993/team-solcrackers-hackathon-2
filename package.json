@@ -1,21 +1,22 @@
+// File: package.json
 {
-  "name": "Blockchain-Bidding",
+  "name": "tender-blockchain",
   "version": "1.0.0",
+  "description": "A blockchain simulation for government tenders to prevent corruption.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js"
+    "dev": "node --watch server.js"
   },
-  "dependencies": {
-    "body-parser": "^2.2.0",
-    "cors": "^2.8.5",
-    "express": "^4.21.2"
-  },
-  "devDependencies": {
-    "nodemon": "^2.0.22"
-  },
-  "description": "",
-  "keywords": [],
+  "keywords": [
+    "blockchain",
+    "tender",
+    "express"
+  ],
   "author": "",
-  "license": "ISC"
+  "license": "ISC",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.19.2"
+  }
 }
